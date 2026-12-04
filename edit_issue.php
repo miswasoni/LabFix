@@ -1,43 +1,97 @@
 <?php
-include "config/db.php";
 
-// Check if ID exists
-if (!isset($_GET['id'])) {
-    header("Location: view_issues.php");
-    exit();
+require_once "config/auth.php";
+require_role('Admin');
+
+require_once "config/db.php";
+
+$id = filter_input(INPUT_GET, 'id', FILTER_VALIDATE_INT);
+if (!$id || $id < 1) {
+    http_response_code(404);
+    exit("Issue not found.");
 }
 
-$id = $_GET['id'];
+$fetchStmt = mysqli_prepare($conn, "SELECT * FROM issues WHERE id = ?");
+if (!$fetchStmt) {
+    error_log("LabFix edit issue query preparation failed: " . mysqli_error($conn));
+    http_response_code(500);
+    exit("Unable to load the issue.");
+}
 
-// Fetch existing issue
-$query = "SELECT * FROM issues WHERE id = $id";
-$result = mysqli_query($conn, $query);
-$row = mysqli_fetch_assoc($result);
+mysqli_stmt_bind_param($fetchStmt, "i", $id);
+mysqli_stmt_execute($fetchStmt);
+$row = mysqli_fetch_assoc(mysqli_stmt_get_result($fetchStmt));
+mysqli_stmt_close($fetchStmt);
 
-// Update issue
-if (isset($_POST['update'])) {
+if (!$row) {
+    http_response_code(404);
+    exit("Issue not found.");
+}
 
-    $student_name = $_POST['student_name'];
-    $computer_no = $_POST['computer_no'];
-    $lab_no = $_POST['lab_no'];
-    $issue_category = $_POST['issue_category'];
-    $description = $_POST['description'];
-    $status = $_POST['status'];
+$error = "";
+$categories = ['Hardware', 'Software', 'Network', 'Other'];
+$statuses = ['Pending', 'In Progress', 'Resolved'];
 
-    $update_query = "UPDATE issues SET
-        student_name = '$student_name',
-        computer_no = '$computer_no',
-        lab_no = '$lab_no',
-        issue_category = '$issue_category',
-        description = '$description',
-        status = '$status'
-        WHERE id = $id";
-
-    if (mysqli_query($conn, $update_query)) {
-        header("Location: view_issues.php");
-        exit();
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    if (!verify_csrf_token($_POST['csrf_token'] ?? null)) {
+        $error = "Your session expired. Please try again.";
     } else {
-        echo "Error: " . mysqli_error($conn);
+        $studentName = trim(posted_string('student_name'));
+        $computerNo = trim(posted_string('computer_no'));
+        $labNo = trim(posted_string('lab_no'));
+        $category = posted_string('issue_category');
+        $description = trim(posted_string('description'));
+        $status = posted_string('status');
+
+        if ($studentName === '' || mb_strlen($studentName, 'UTF-8') > 100) {
+            $error = "Enter a student name of up to 100 characters.";
+        } elseif ($computerNo === '' || strlen($computerNo) > 20) {
+            $error = "Enter a computer number of up to 20 characters.";
+        } elseif ($labNo === '' || strlen($labNo) > 20) {
+            $error = "Enter a lab number of up to 20 characters.";
+        } elseif (!in_array($category, $categories, true)) {
+            $error = "Select a valid issue category.";
+        } elseif ($description === '' || strlen($description) > 65535) {
+            $error = "Enter an issue description.";
+        } elseif (!in_array($status, $statuses, true)) {
+            $error = "Select a valid issue status.";
+        } else {
+            $updateStmt = mysqli_prepare(
+                $conn,
+                "UPDATE issues
+                 SET student_name = ?, computer_no = ?, lab_no = ?, issue_category = ?,
+                     description = ?, status = ?
+                 WHERE id = ?"
+            );
+
+            if (!$updateStmt) {
+                error_log("LabFix issue update preparation failed: " . mysqli_error($conn));
+                $error = "The issue could not be updated. Please try again.";
+            } else {
+                mysqli_stmt_bind_param(
+                    $updateStmt,
+                    "ssssssi",
+                    $studentName,
+                    $computerNo,
+                    $labNo,
+                    $category,
+                    $description,
+                    $status,
+                    $id
+                );
+                mysqli_stmt_execute($updateStmt);
+                mysqli_stmt_close($updateStmt);
+                header("Location: view_issues.php?updated=1");
+                exit();
+            }
+        }
+
+        $row['student_name'] = $studentName;
+        $row['computer_no'] = $computerNo;
+        $row['lab_no'] = $labNo;
+        $row['issue_category'] = $category;
+        $row['description'] = $description;
+        $row['status'] = $status;
     }
 }
 ?>
@@ -107,9 +161,17 @@ if (isset($_POST['update'])) {
                             Edit Reported Issue
                         </h2>
 
+                        <?php if ($error !== "") { ?>
+                            <div class="alert alert-danger" role="alert">
+                                <?php echo e($error); ?>
+                            </div>
+                        <?php } ?>
 
                         <form method="POST">
 
+                            <input type="hidden"
+                                   name="csrf_token"
+                                   value="<?php echo e(csrf_token()); ?>">
                             <!-- Student Name -->
                             <div class="mb-3">
 
@@ -121,7 +183,8 @@ if (isset($_POST['update'])) {
                                     type="text"
                                     name="student_name"
                                     class="form-control"
-                                    value="<?php echo $row['student_name']; ?>"
+                                    maxlength="100"
+                                    value="<?php echo e($row['student_name']); ?>"
                                     required>
 
                             </div>
@@ -138,7 +201,8 @@ if (isset($_POST['update'])) {
                                     type="text"
                                     name="computer_no"
                                     class="form-control"
-                                    value="<?php echo $row['computer_no']; ?>"
+                                    maxlength="20"
+                                    value="<?php echo e($row['computer_no']); ?>"
                                     required>
 
                             </div>
@@ -155,7 +219,8 @@ if (isset($_POST['update'])) {
                                     type="text"
                                     name="lab_no"
                                     class="form-control"
-                                    value="<?php echo $row['lab_no']; ?>"
+                                    maxlength="20"
+                                    value="<?php echo e($row['lab_no']); ?>"
                                     required>
 
                             </div>
@@ -174,22 +239,22 @@ if (isset($_POST['update'])) {
                                     required>
 
                                     <option value="Hardware"
-                                        <?php if ($row['issue_category'] == "Hardware") echo "selected"; ?>>
+                                        <?php if ($row['issue_category'] === "Hardware") echo "selected"; ?>>
                                         Hardware
                                     </option>
 
                                     <option value="Software"
-                                        <?php if ($row['issue_category'] == "Software") echo "selected"; ?>>
+                                        <?php if ($row['issue_category'] === "Software") echo "selected"; ?>>
                                         Software
                                     </option>
 
                                     <option value="Network"
-                                        <?php if ($row['issue_category'] == "Network") echo "selected"; ?>>
+                                        <?php if ($row['issue_category'] === "Network") echo "selected"; ?>>
                                         Network
                                     </option>
 
                                     <option value="Other"
-                                        <?php if ($row['issue_category'] == "Other") echo "selected"; ?>>
+                                        <?php if ($row['issue_category'] === "Other") echo "selected"; ?>>
                                         Other
                                     </option>
 
@@ -209,7 +274,8 @@ if (isset($_POST['update'])) {
                                     name="description"
                                     class="form-control"
                                     rows="4"
-                                    required><?php echo $row['description']; ?></textarea>
+                                    maxlength="65535"
+                                    required><?php echo e($row['description']); ?></textarea>
 
                             </div>
 
@@ -227,17 +293,17 @@ if (isset($_POST['update'])) {
                                     required>
 
                                     <option value="Pending"
-                                        <?php if ($row['status'] == "Pending") echo "selected"; ?>>
+                                        <?php if ($row['status'] === "Pending") echo "selected"; ?>>
                                         Pending
                                     </option>
 
                                     <option value="In Progress"
-                                        <?php if ($row['status'] == "In Progress") echo "selected"; ?>>
+                                        <?php if ($row['status'] === "In Progress") echo "selected"; ?>>
                                         In Progress
                                     </option>
 
                                     <option value="Resolved"
-                                        <?php if ($row['status'] == "Resolved") echo "selected"; ?>>
+                                        <?php if ($row['status'] === "Resolved") echo "selected"; ?>>
                                         Resolved
                                     </option>
 

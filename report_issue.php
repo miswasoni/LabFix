@@ -1,31 +1,70 @@
 <?php
-include "config/db.php";
 
-if (isset($_POST['submit'])) {
+require_once "config/auth.php";
+require_role('Admin');
 
-    $student_name = $_POST['student_name'];
-    $computer_no = $_POST['computer_no'];
-    $lab_no = $_POST['lab_no'];
-    $issue_category = $_POST['issue_category'];
-    $description = $_POST['description'];
-    $date_reported = $_POST['date_reported'];
-    $status = "Pending";
+require_once "config/db.php";
 
-    $query = "INSERT INTO issues
-    (student_name, computer_no, lab_no, issue_category, description, date_reported, status)
-    VALUES
-    ('$student_name', '$computer_no', '$lab_no', '$issue_category',
-    '$description', '$date_reported', '$status')";
+$error = "";
+$categories = ['Hardware', 'Software', 'Network', 'Other'];
 
-    if (mysqli_query($conn, $query)) {
-
-        echo "<script>
-                alert('Issue Reported Successfully!');
-                window.location.href='view_issues.php';
-              </script>";
-
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    if (!verify_csrf_token($_POST['csrf_token'] ?? null)) {
+        $error = "Your session expired. Please try again.";
     } else {
-        echo "Error: " . mysqli_error($conn);
+        $studentName = trim(posted_string('student_name'));
+        $computerNo = trim(posted_string('computer_no'));
+        $labNo = trim(posted_string('lab_no'));
+        $category = posted_string('issue_category');
+        $description = trim(posted_string('description'));
+        $dateReported = posted_string('date_reported');
+        $date = DateTime::createFromFormat('!Y-m-d', $dateReported);
+
+        if ($studentName === '' || mb_strlen($studentName, 'UTF-8') > 100) {
+            $error = "Enter a student name of up to 100 characters.";
+        } elseif ($computerNo === '' || strlen($computerNo) > 20) {
+            $error = "Enter a computer number of up to 20 characters.";
+        } elseif ($labNo === '' || strlen($labNo) > 20) {
+            $error = "Enter a lab number of up to 20 characters.";
+        } elseif (!in_array($category, $categories, true)) {
+            $error = "Select a valid issue category.";
+        } elseif ($description === '' || strlen($description) > 65535) {
+            $error = "Enter an issue description.";
+        } elseif (
+            !$date
+            || $date->format('Y-m-d') !== $dateReported
+            || $date > new DateTime('today')
+        ) {
+            $error = "Select a valid date that is not in the future.";
+        } else {
+            $stmt = mysqli_prepare(
+                $conn,
+                "INSERT INTO issues
+                    (student_name, computer_no, lab_no, issue_category, description, date_reported, status)
+                 VALUES (?, ?, ?, ?, ?, ?, 'Pending')"
+            );
+
+            if (!$stmt) {
+                error_log("LabFix Admin issue insert preparation failed: " . mysqli_error($conn));
+                $error = "The issue could not be saved. Please try again.";
+            } else {
+                mysqli_stmt_bind_param(
+                    $stmt,
+                    "ssssss",
+                    $studentName,
+                    $computerNo,
+                    $labNo,
+                    $category,
+                    $description,
+                    $dateReported
+                );
+                mysqli_stmt_execute($stmt);
+                mysqli_stmt_close($stmt);
+
+                header("Location: view_issues.php?reported=1");
+                exit();
+            }
+        }
     }
 }
 ?>
@@ -105,9 +144,17 @@ if (isset($_POST['submit'])) {
 
                         </h2>
 
+                        <?php if ($error !== "") { ?>
+                            <div class="alert alert-danger" role="alert">
+                                <?php echo e($error); ?>
+                            </div>
+                        <?php } ?>
 
                         <form method="POST">
 
+                            <input type="hidden"
+                                   name="csrf_token"
+                                   value="<?php echo e(csrf_token()); ?>">
 
                             <!-- Student Name -->
                             <div class="mb-3">
@@ -123,6 +170,8 @@ if (isset($_POST['submit'])) {
                                     name="student_name"
                                     class="form-control"
                                     placeholder="Enter student name"
+                                    maxlength="100"
+                                    value="<?php echo e(posted_string('student_name')); ?>"
                                     required>
 
                             </div>
@@ -142,6 +191,8 @@ if (isset($_POST['submit'])) {
                                     name="computer_no"
                                     class="form-control"
                                     placeholder="Example: PC-12"
+                                    maxlength="20"
+                                    value="<?php echo e(posted_string('computer_no')); ?>"
                                     required>
 
                             </div>
@@ -161,6 +212,8 @@ if (isset($_POST['submit'])) {
                                     name="lab_no"
                                     class="form-control"
                                     placeholder="Example: Lab-1"
+                                    maxlength="20"
+                                    value="<?php echo e(posted_string('lab_no')); ?>"
                                     required>
 
                             </div>
@@ -184,19 +237,19 @@ if (isset($_POST['submit'])) {
                                         Select Category
                                     </option>
 
-                                    <option value="Hardware">
+                                    <option value="Hardware" <?php echo (posted_string('issue_category') === 'Hardware') ? 'selected' : ''; ?>>
                                         Hardware
                                     </option>
 
-                                    <option value="Software">
+                                    <option value="Software" <?php echo (posted_string('issue_category') === 'Software') ? 'selected' : ''; ?>>
                                         Software
                                     </option>
 
-                                    <option value="Network">
+                                    <option value="Network" <?php echo (posted_string('issue_category') === 'Network') ? 'selected' : ''; ?>>
                                         Network
                                     </option>
 
-                                    <option value="Other">
+                                    <option value="Other" <?php echo (posted_string('issue_category') === 'Other') ? 'selected' : ''; ?>>
                                         Other
                                     </option>
 
@@ -219,7 +272,8 @@ if (isset($_POST['submit'])) {
                                     class="form-control"
                                     rows="4"
                                     placeholder="Describe the issue clearly..."
-                                    required></textarea>
+                                    maxlength="65535"
+                                    required><?php echo e(posted_string('description')); ?></textarea>
 
                             </div>
 
@@ -237,6 +291,8 @@ if (isset($_POST['submit'])) {
                                     type="date"
                                     name="date_reported"
                                     class="form-control"
+                                    max="<?php echo e(date('Y-m-d')); ?>"
+                                    value="<?php echo e(posted_string('date_reported') ?: date('Y-m-d')); ?>"
                                     required>
 
                             </div>

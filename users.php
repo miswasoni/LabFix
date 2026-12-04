@@ -1,9 +1,16 @@
 <?php
 
-include "config/db.php";
+require_once "config/auth.php";
+require_role('Admin');
 
-$query = "SELECT * FROM users ORDER BY id DESC";
-$result = mysqli_query($conn, $query);
+require_once "config/db.php";
+
+$result = mysqli_query($conn, "SELECT id, name, email, role FROM users ORDER BY id DESC");
+if (!$result) {
+    error_log("LabFix user list query failed: " . mysqli_error($conn));
+    http_response_code(500);
+    exit("Unable to load users.");
+}
 
 ?>
 
@@ -86,29 +93,35 @@ $result = mysqli_query($conn, $query);
                         <tr>
 
                             <td>
-                                <?php echo $row['id']; ?>
+                                <?php echo (int) $row['id']; ?>
                             </td>
 
                             <td>
-                                <?php echo $row['name']; ?>
+                                <?php echo e($row['name']); ?>
                             </td>
 
                             <td>
-                                <?php echo $row['email']; ?>
+                                <?php echo e($row['email']); ?>
                             </td>
 
                             <td>
 
-                                <?php if ($row['role'] == 'Admin') { ?>
+                                <?php if ($row['role'] === 'Admin') { ?>
 
                                     <span class="badge bg-danger">
                                         Admin
                                     </span>
 
-                                <?php } else { ?>
+                                <?php } elseif ($row['role'] === 'Student') { ?>
 
                                     <span class="badge bg-primary">
-                                        User
+                                        Student
+                                    </span>
+
+                                <?php } else { ?>
+
+                                    <span class="badge bg-secondary">
+                                        <?php echo e($row['role']); ?>
                                     </span>
 
                                 <?php } ?>

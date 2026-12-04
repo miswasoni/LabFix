@@ -1,13 +1,9 @@
 <?php
 
-session_start();
+require_once "config/auth.php";
+require_role('Admin');
 
-if (!isset($_SESSION['user_id']) || $_SESSION['user_role'] !== 'Admin') {
-    header("Location: login.php");
-    exit();
-}
-
-include "config/db.php";
+require_once "config/db.php";
 
 // Total Issues
 $total_query = "SELECT COUNT(*) AS total FROM issues";
@@ -138,6 +134,21 @@ $recent_result = mysqli_query($conn, $recent_query);
             box-shadow: 0 3px 10px rgba(0,0,0,0.06);
         }
 
+        .quick-action-card {
+            height: 260px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+
+        .quick-action-card p {
+            flex-grow: 1;
+        }
+
+        .quick-action-card .btn {
+            margin-top: auto;
+        }
+
         /* Responsive */
         @media (max-width: 768px) {
 
@@ -181,34 +192,21 @@ $recent_result = mysqli_query($conn, $recent_query);
             <span> Dashboard</span>
         </a>
 
-        <a href="report_issue.php">
-            <i class="bi bi-exclamation-triangle"></i>
-            <span> Report Issue</span>
+       
+        <a href="issue_categories.php">
+            <i class="bi bi-tags"></i>
+            <span>Issue Categories</span>
         </a>
+        
 
         <a href="view_issues.php">
             <i class="bi bi-list-task"></i>
             <span> Manage Issues</span>
         </a>
 
-        <a href="#">
-            <i class="bi bi-pc"></i>
-            <span> Computers</span>
-        </a>
-
-        <a href="#">
-            <i class="bi bi-building"></i>
-            <span> Lab Management</span>
-        </a>
-
         <a href="users.php">
             <i class="bi bi-people"></i>
             <span> Users</span>
-        </a>
-
-        <a href="#">
-            <i class="bi bi-bar-chart"></i>
-            <span> Reports</span>
         </a>
 
         <hr class="text-secondary">
@@ -236,15 +234,17 @@ $recent_result = mysqli_query($conn, $recent_query);
 
             <div class="d-flex align-items-center gap-3">
 
-                <div class="input-group d-none d-md-flex">
+                <form action="view_issues.php" method="GET" class="input-group d-none d-md-flex">
                     <input type="text"
                         class="form-control"
+                        name="search"
+                        aria-label="Search issues"
                         placeholder="Search issues...">
 
-                    <button class="btn btn-primary">
+                    <button type="submit" class="btn btn-primary" aria-label="Search">
                         <i class="bi bi-search"></i>
                     </button>
-                </div>
+                </form>
 
                 <div class="dropdown">
 
@@ -252,20 +252,20 @@ $recent_result = mysqli_query($conn, $recent_query);
                         data-bs-toggle="dropdown">
 
                         <i class="bi bi-person-circle"></i>
-                        Admin
+                        <?php echo e($_SESSION['user_name']); ?>
                     </button>
 
                     <ul class="dropdown-menu dropdown-menu-end">
 
                         <li>
-                            <a class="dropdown-item" href="#">
+                            <a class="dropdown-item" href="profile.php">
                                 <i class="bi bi-person"></i>
                                 Profile
                             </a>
                         </li>
 
                         <li>
-                            <a class="dropdown-item" href="#">
+                            <a class="dropdown-item" href="settings.php">
                                 <i class="bi bi-gear"></i>
                                 Settings
                             </a>
@@ -274,7 +274,7 @@ $recent_result = mysqli_query($conn, $recent_query);
                         <li><hr class="dropdown-divider"></li>
 
                         <li>
-                            <a class="dropdown-item text-danger" href="#">
+                            <a class="dropdown-item text-danger" href="logout.php">
                                 Logout
                             </a>
                         </li>
@@ -291,7 +291,7 @@ $recent_result = mysqli_query($conn, $recent_query);
         <!-- Welcome Section -->
         <div class="mb-4">
 
-            <h3>Welcome, Admin 👋</h3>
+            <h3>Welcome, <?php echo e($_SESSION['user_name']); ?> 👋</h3>
 
             <p class="text-muted">
                 Monitor and manage computer lab issues efficiently.
@@ -438,32 +438,30 @@ $recent_result = mysqli_query($conn, $recent_query);
 
                         <tbody>
 
-                            <tbody>
-
                                 <?php while ($row = mysqli_fetch_assoc($recent_result)) { ?>
 
                                 <tr>
 
                                     <td>
-                                        <?php echo $row['id']; ?>
+                                        <?php echo (int) $row['id']; ?>
                                     </td>
 
                                     <td>
                                         <strong>
-                                            <?php echo $row['issue_category']; ?>
+                                            <?php echo e($row['issue_category']); ?>
                                         </strong>
                                     </td>
 
                                     <td>
-                                        <?php echo $row['computer_no']; ?>
+                                        <?php echo e($row['computer_no']); ?>
                                     </td>
 
                                     <td>
-                                        <?php echo $row['lab_no']; ?>
+                                        <?php echo e($row['lab_no']); ?>
                                     </td>
 
                                     <td>
-                                        <?php echo $row['student_name']; ?>
+                                        <?php echo e($row['student_name']); ?>
                                     </td>
 
                                     <td>
@@ -492,12 +490,12 @@ $recent_result = mysqli_query($conn, $recent_query);
 
                                     <td>
 
-                                        <a href="view_issue.php?id=<?php echo $row['id']; ?>"
+                                        <a href="view_issues.php"
                                         class="btn btn-sm btn-outline-primary">
                                             <i class="bi bi-eye"></i>
                                         </a>
 
-                                        <a href="edit_issue.php?id=<?php echo $row['id']; ?>"
+                                        <a href="edit_issue.php?id=<?php echo (int) $row['id']; ?>"
                                         class="btn btn-sm btn-outline-success">
                                             <i class="bi bi-pencil"></i>
                                         </a>
@@ -523,9 +521,9 @@ $recent_result = mysqli_query($conn, $recent_query);
         <!-- Quick Actions -->
         <div class="row mt-4 g-4">
 
-            <div class="col-md-4">
+            <div class="col-12 col-md-4 d-flex">
 
-                <div class="card text-center p-4 shadow-sm border-0">
+                <div class="card quick-action-card text-center p-4 shadow-sm border-0 w-100">
 
                     <i class="bi bi-plus-circle text-primary fs-1"></i>
 
@@ -546,9 +544,9 @@ $recent_result = mysqli_query($conn, $recent_query);
             </div>
 
 
-            <div class="col-md-4">
+            <div class="col-12 col-md-4 d-flex">
 
-                <div class="card text-center p-4 shadow-sm border-0">
+                <div class="card quick-action-card text-center p-4 shadow-sm border-0 w-100">
 
                     <i class="bi bi-pc-display text-success fs-1"></i>
 
@@ -569,9 +567,9 @@ $recent_result = mysqli_query($conn, $recent_query);
             </div>
 
 
-            <div class="col-md-4">
+            <div class="col-12 col-md-4 d-flex">
 
-                <div class="card text-center p-4 shadow-sm border-0">
+                <div class="card quick-action-card text-center p-4 shadow-sm border-0 w-100">
 
                     <i class="bi bi-clipboard-data text-warning fs-1"></i>
 

@@ -1,38 +1,89 @@
 <?php
 
-session_start();
+require_once "config/auth.php";
+start_app_session();
 
-include "config/db.php";
+if (in_array($_SESSION['user_role'] ?? '', ['Admin', 'Student'], true)) {
+    redirect_user_home();
+}
+
+require_once "config/db.php";
 
 $error = "";
 
-if (isset($_POST['login'])) {
-
-    $email = $_POST['email'];
-    $password = $_POST['password'];
-
-    $query = "SELECT * FROM users WHERE email = '$email' AND password = '$password'";
-
-    $result = mysqli_query($conn, $query);
-
-    if (mysqli_num_rows($result) == 1) {
-
-        $user = mysqli_fetch_assoc($result);
-
-        // Store user information in session
-        $_SESSION['user_id'] = $user['id'];
-        $_SESSION['user_name'] = $user['name'];
-        $_SESSION['user_email'] = $user['email'];
-        $_SESSION['user_role'] = $user['role'];
-
-        // Redirect to dashboard
-        header("Location: index.php");
-        exit();
-
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    if (!verify_csrf_token($_POST['csrf_token'] ?? null)) {
+        $error = "Your session expired. Please try again.";
     } else {
+        $email = trim(posted_string('email'));
+        $password = posted_string('password');
 
-        $error = "Invalid email or password.";
+        if (!filter_var($email, FILTER_VALIDATE_EMAIL) || $password === '') {
+            $error = "Invalid email or password.";
+        } else {
+            $stmt = mysqli_prepare(
+                $conn,
+                "SELECT id, name, email, password, role FROM users WHERE email = ? LIMIT 1"
+            );
 
+            if (!$stmt) {
+                error_log("LabFix login query preparation failed: " . mysqli_error($conn));
+                $error = "Login is temporarily unavailable. Please try again.";
+            } else {
+                mysqli_stmt_bind_param($stmt, "s", $email);
+                mysqli_stmt_execute($stmt);
+                $result = mysqli_stmt_get_result($stmt);
+                $user = mysqli_fetch_assoc($result);
+                mysqli_stmt_close($stmt);
+
+                $validPassword = false;
+                $needsRehash = false;
+
+                if ($user) {
+                    $storedPassword = $user['password'];
+                    $passwordInfo = password_get_info($storedPassword);
+                    $looksHashed = !empty($passwordInfo['algo']) || str_starts_with($storedPassword, '$');
+
+                    if ($looksHashed) {
+                        $validPassword = password_verify($password, $storedPassword);
+                        $needsRehash = $validPassword && password_needs_rehash($storedPassword, PASSWORD_DEFAULT);
+                    } else {
+                        $validPassword = hash_equals($storedPassword, $password);
+                        $needsRehash = $validPassword;
+                    }
+                }
+
+                if ($validPassword && in_array($user['role'], ['Admin', 'Student'], true)) {
+                    if ($needsRehash) {
+                        $newHash = password_hash($password, PASSWORD_DEFAULT);
+                        $updateStmt = mysqli_prepare($conn, "UPDATE users SET password = ? WHERE id = ?");
+
+                        if (!$updateStmt) {
+                            error_log("LabFix password upgrade preparation failed: " . mysqli_error($conn));
+                            $error = "Login is temporarily unavailable. Please try again.";
+                        } else {
+                            mysqli_stmt_bind_param($updateStmt, "si", $newHash, $user['id']);
+                            $updated = mysqli_stmt_execute($updateStmt);
+                            mysqli_stmt_close($updateStmt);
+
+                            if (!$updated) {
+                                error_log("LabFix password upgrade failed for user ID " . (int) $user['id']);
+                                $error = "Login is temporarily unavailable. Please try again.";
+                            }
+                        }
+                    }
+
+                    if ($error === '') {
+                        set_authenticated_user($user);
+                        redirect_user_home();
+                    }
+                } elseif ($validPassword) {
+                    $error = "This account does not have access to a LabFix panel.";
+                } else {
+                    $error = "Invalid email or password.";
+                }
+            }
+        }
     }
 }
 
@@ -92,11 +143,11 @@ if (isset($_POST['login'])) {
 
                     <!-- Error Message -->
 
-                    <?php if ($error != "") { ?>
+                    <?php if ($error !== "") { ?>
 
                         <div class="alert alert-danger">
                             <i class="bi bi-exclamation-circle"></i>
-                            <?php echo $error; ?>
+                            <?php echo e($error); ?>
                         </div>
 
                     <?php } ?>
@@ -105,6 +156,10 @@ if (isset($_POST['login'])) {
                     <!-- Login Form -->
 
                     <form method="POST">
+
+                        <input type="hidden"
+                               name="csrf_token"
+                               value="<?php echo e(csrf_token()); ?>">
 
                         <!-- Email -->
 
@@ -172,6 +227,11 @@ if (isset($_POST['login'])) {
                         </div>
 
                     </form>
+
+                    <p class="text-center mt-3 mb-0">
+                        New student?
+                        <a href="register.php">Create an account</a>
+                    </p>
 
                 </div>
 
